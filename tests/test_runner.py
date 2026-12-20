@@ -4,6 +4,7 @@
 
 """Tests for command execution and output matching."""
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -227,6 +228,29 @@ def test_run_command_returns_original_cwd_when_pwd_output_invalid(mock_run, tmp_
     ]
     result = run_command(Command(cmd="echo hello", expected_output="hello"), str(tmp_path))
     assert result == str(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# run_command() — output encoding
+# ---------------------------------------------------------------------------
+
+
+def test_run_command_reads_utf8_output_whatever_the_locale(tmp_path):
+    """A child writing UTF-8 is read as UTF-8, not as the locale's encoding (cp1252 on Windows)."""
+    child = "import sys; sys.stderr.buffer.write('\\u2510'.encode()); sys.exit(1)"
+    run_command(
+        Command(cmd=child, expected_output="┐", expect_failure=True),
+        str(tmp_path),
+        shell=sys.executable,
+    )
+
+
+def test_run_command_reports_undecodable_output_as_a_mismatch(tmp_path):
+    """Bytes that are no UTF-8 are replaced, so the block fails on its output rather than on a decode."""
+    child = "import sys; sys.stdout.buffer.write(b'caf\\xe9')"
+    with pytest.raises(ConsoleOutputMismatch) as exc:
+        run_command(Command(cmd=child, expected_output="café"), str(tmp_path), shell=sys.executable)
+    assert exc.value.actual == "caf�"
 
 
 # ---------------------------------------------------------------------------
