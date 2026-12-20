@@ -41,10 +41,23 @@ def _pwd_cmd(shell: str) -> str:
     return "pwd"
 
 
-def _run(cmd: str, cwd: str, shell: str | None = None, **kwargs: object) -> subprocess.CompletedProcess:
-    """Run *cmd* in the given shell (or the platform default if None)."""
+def _run(cmd: str, cwd: str, shell: str | None, env: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
+    """Run *cmd* in the given shell (or the platform default if None), capturing its output as text.
+
+    The output is decoded as UTF-8 whatever the locale (cp1252 on Windows would refuse what
+    most tools write), and a byte that is no UTF-8 is replaced, so a block fails on its output
+    rather than on a decode. A non-zero exit raises nothing: the caller reads the return code.
+    """
     resolved = shell or ("pwsh" if _WINDOWS else "sh")
-    return subprocess.run(_build_argv(cmd, resolved), cwd=cwd, **kwargs)  # type: ignore[call-overload]  # noqa: S603 PLW1510
+    return subprocess.run(  # noqa: S603  # the command is the documentation's own, which the user asked to run
+        _build_argv(cmd, resolved),
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
 
 
 def matches(expected: str, actual: str) -> bool:
@@ -105,7 +118,7 @@ def run_command(
         env = os.environ.copy()
         env.update(extra_env)
 
-    result = _run(command.cmd, cwd, shell=resolved_shell, capture_output=True, text=True, check=False, env=env)
+    result = _run(command.cmd, cwd, resolved_shell, env)
 
     actual = (result.stderr if command.expect_failure else result.stdout).rstrip("\n")
     expected = command.expected_output.rstrip("\n")
@@ -126,15 +139,7 @@ def run_command(
     # Track cwd changes caused by `cd` so the next command starts there.
     sep = _separator(resolved_shell, command.expect_failure)
     pwd = _pwd_cmd(resolved_shell)
-    new_cwd_result = _run(
-        f"{command.cmd} {sep} {pwd}",
-        cwd,
-        shell=resolved_shell,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
+    new_cwd_result = _run(f"{command.cmd} {sep} {pwd}", cwd, resolved_shell, env)
     pwd_lines = [line for line in new_cwd_result.stdout.splitlines() if line]
     if pwd_lines:
         candidate = pwd_lines[-1].strip()
